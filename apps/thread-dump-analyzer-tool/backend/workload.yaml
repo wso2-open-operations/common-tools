@@ -1,0 +1,12 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: thread-dump-analyzer-tool-backend
+endpoints:
+- name: default-endpoint
+  displayName: TDAT API
+  port: 8080
+  type: HTTP
+  basePath: /
+  visibility:
+  - external
+  schemaFile: openapi.yaml
