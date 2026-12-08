@@ -1,6 +1,6 @@
 apiVersion: openchoreo.dev/v1alpha1
 metadata:
-  name: waste-management-dashboard-backend
+  name: waste-management-dashboar
 endpoints:
 - name: waste-management-dashboard-backend
   displayName: Waste Management Dashboard Backend
