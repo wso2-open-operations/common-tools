@@ -21,7 +21,7 @@ import { computeStats } from "@utils/stats";
 import { TodayPanel } from "@components/TodayPanel";
 import { DailyWasteChart } from "@components/DailyWasteChart";
 import { TrendChart } from "@components/TrendChart";
-import { Wso2Logo } from "@components/Wso2Logo";
+import { ChoreoLabsLogo } from "@components/ChoreoLabsLogo";
 import "./App.css";
 
 function formatLongDate(iso: string): string {
@@ -61,7 +61,7 @@ function App() {
     return (
       <div className="app app--center">
         <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
-          <CircularProgress size={64} thickness={3.6} />
+          <CircularProgress size={64} thickness={3.6} sx={{ color: "#0b1633" }} />
         </Box>
       </div>
     );
@@ -89,7 +89,7 @@ function App() {
       <div className="app-top">
         <header className="app-header">
           <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-            <Wso2Logo />
+            <ChoreoLabsLogo />
             <Divider orientation="vertical" flexItem sx={{ height: "2.4rem", alignSelf: "center" }} />
             <Box>
               <Typography variant="h4" fontWeight={700} sx={{ letterSpacing: "-0.01em" }}>

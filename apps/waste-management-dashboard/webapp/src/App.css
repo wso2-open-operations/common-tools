@@ -60,11 +60,24 @@
   font-weight: 600;
 }
 
-.wso2-logo {
-  height: 2.2rem;
-  width: auto;
-  color: #000000;
+.brand-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: #0b1633;
   flex: none;
+}
+
+.brand-logo__mark {
+  height: 2.6rem;
+  width: auto;
+}
+
+.brand-logo__text {
+  font-size: 1.7rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
 }
 
 .app-header__clock {
