@@ -22,6 +22,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/wso2-open-operations/common-tools/apps/waste-management-dashboard/backend/internal/sheets"
@@ -97,5 +98,46 @@ func TestWasteHandler_GetWaste_UpstreamError(t *testing.T) {
 	}
 	if body.Message != ErrMsgUpstream {
 		t.Errorf("message = %q, want %q", body.Message, ErrMsgUpstream)
+	}
+}
+
+func TestUpstreamHealth(t *testing.T) {
+	f := &fakeSheetsFetcher{}
+	h := NewWasteHandler(f)
+	check := func() (int, string) {
+		rec := httptest.NewRecorder()
+		h.UpstreamHealth(rec, httptest.NewRequest(http.MethodGet, "/health/upstream", nil))
+		return rec.Code, rec.Body.String()
+	}
+	if code, body := check(); code != 200 || !strings.Contains(body, "unknown") {
+		t.Errorf("initial: %d %s", code, body)
+	}
+	h.GetWaste(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/waste", nil))
+	if code, body := check(); code != 200 || !strings.Contains(body, `"up"`) {
+		t.Errorf("after success: %d %s", code, body)
+	}
+	f.err = errors.New("invalid_grant")
+	h.GetWaste(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/waste", nil))
+	if code, body := check(); code != 503 || !strings.Contains(body, "down") {
+		t.Errorf("after failure: %d %s", code, body)
+	}
+}
+
+func TestUpstreamHealth_IgnoresCallerCancellation(t *testing.T) {
+	f := &fakeSheetsFetcher{}
+	h := NewWasteHandler(f)
+	h.GetWaste(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/waste", nil))
+
+	// The caller hangs up mid-read: the fetch fails with a context error.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f.err = context.Canceled
+	req := httptest.NewRequest(http.MethodGet, "/api/waste", nil).WithContext(ctx)
+	h.GetWaste(httptest.NewRecorder(), req)
+
+	rec := httptest.NewRecorder()
+	h.UpstreamHealth(rec, httptest.NewRequest(http.MethodGet, "/health/upstream", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"up"`) {
+		t.Errorf("after caller cancellation: %d %s, want 200 up", rec.Code, rec.Body.String())
 	}
 }

@@ -19,11 +19,15 @@ package handler
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 )
 
 // ErrMsgUpstream is returned when the Google Sheets fetch fails.
 const ErrMsgUpstream = "Failed to fetch waste data from Google Sheets."
+
+// ErrMsgInternal is returned when the response cannot be built.
+const ErrMsgInternal = "Internal server error."
 
 // errorBody is the JSON error payload format: {"message": "..."}.
 type errorBody struct {
@@ -38,8 +42,16 @@ func writeError(w http.ResponseWriter, statusCode int, message string) {
 }
 
 // writeJSONValue marshals v and writes it as a JSON response.
+// The body is encoded before the status is written, so an encoding failure
+// becomes a logged 500 instead of a 200 with an empty body.
 func writeJSONValue(w http.ResponseWriter, statusCode int, v any) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		slog.Error("failed to encode response", "err", err)
+		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
-	_ = json.NewEncoder(w).Encode(v)
+	_, _ = w.Write(append(body, '\n'))
 }

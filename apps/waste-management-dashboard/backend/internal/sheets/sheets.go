@@ -19,6 +19,8 @@ package sheets
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"math"
 	"net/http"
 	"regexp"
 	"sort"
@@ -49,41 +51,51 @@ type WasteRow struct {
 	PlatesLunch     *float64 `json:"platesLunch"`
 }
 
-var usDateRe = regexp.MustCompile(`^(\d{1,2})/(\d{1,2})/(\d{4})$`)
+var usDateRe = regexp.MustCompile(`^\d{1,2}/\d{1,2}/\d{4}$`)
 
+// maxCellValue bounds numeric cells. Kilograms and plate counts for one
+// canteen day are far below this; anything larger is a typo or tampering.
+const maxCellValue = 100000
+
+// toISODate converts a month/day/year cell to yyyy-mm-dd. It rejects
+// impossible calendar dates such as 13/45/2026 or 2/30/2026.
 func toISODate(raw string) (string, bool) {
-	m := usDateRe.FindStringSubmatch(strings.TrimSpace(raw))
-	if m == nil {
+	trimmed := strings.TrimSpace(raw)
+	if !usDateRe.MatchString(trimmed) {
 		return "", false
 	}
-	month, day, year := m[1], m[2], m[3]
-	if len(month) == 1 {
-		month = "0" + month
+	t, err := time.Parse("1/2/2006", trimmed)
+	if err != nil {
+		return "", false
 	}
-	if len(day) == 1 {
-		day = "0" + day
+	return t.Format("2006-01-02"), true
+}
+
+// parseNumber parses a numeric cell. ok is false when the cell is not a
+// finite number in the range [0, maxCellValue]; blank reports an empty cell.
+func parseNumber(raw string) (v float64, ok, blank bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, false, true
 	}
-	return fmt.Sprintf("%s-%s-%s", year, month, day), true
+	v, err := strconv.ParseFloat(trimmed, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > maxCellValue {
+		return 0, false, false
+	}
+	return v, true, false
 }
 
 func toFloat(raw string) float64 {
-	v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
-	if err != nil {
-		return 0
-	}
+	v, _, _ := parseNumber(raw)
 	return v
 }
 
-// toFloatOrNil parses raw as a float, returning nil when the cell is blank
-// or not a valid number - as opposed to toFloat, which folds that case into
-// 0 and so cannot be told apart from a genuine zero reading.
+// toFloatOrNil parses raw as a float, returning nil when the cell is blank,
+// not a valid number or out of range - as opposed to toFloat, which folds
+// those cases into 0 and so cannot be told apart from a genuine zero.
 func toFloatOrNil(raw string) *float64 {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return nil
-	}
-	v, err := strconv.ParseFloat(trimmed, 64)
-	if err != nil {
+	v, ok, _ := parseNumber(raw)
+	if !ok {
 		return nil
 	}
 	return &v
@@ -164,8 +176,20 @@ func (c *Client) FetchRows(ctx context.Context) ([]WasteRow, error) {
 		return nil, fmt.Errorf("reading sheet values: %w", err)
 	}
 
-	rows := make([]WasteRow, 0, len(resp.Values))
-	for _, raw := range resp.Values {
+	rows, skipped, invalid := parseRows(resp.Values)
+	if skipped > 0 || invalid > 0 {
+		slog.WarnContext(ctx, "sheet rows with invalid data",
+			"rowsSkippedBadDate", skipped, "invalidNumericCells", invalid)
+	}
+	return rows, nil
+}
+
+// parseRows converts raw sheet values into date-sorted rows. It returns the
+// number of rows dropped for an invalid date and the number of invalid
+// numeric cells in kept rows.
+func parseRows(values [][]interface{}) (rows []WasteRow, skipped, invalid int) {
+	rows = make([]WasteRow, 0, len(values))
+	for _, raw := range values {
 		cell := func(i int) string {
 			if i >= len(raw) {
 				return ""
@@ -176,7 +200,13 @@ func (c *Client) FetchRows(ctx context.Context) ([]WasteRow, error) {
 
 		date, ok := toISODate(cell(0))
 		if !ok {
+			skipped++
 			continue
+		}
+		for _, i := range []int{1, 2, 3, 4, 5} {
+			if _, ok, blank := parseNumber(cell(i)); !ok && !blank {
+				invalid++
+			}
 		}
 
 		rows = append(rows, WasteRow{
@@ -191,5 +221,5 @@ func (c *Client) FetchRows(ctx context.Context) ([]WasteRow, error) {
 	}
 
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Date < rows[j].Date })
-	return rows, nil
+	return rows, skipped, invalid
 }

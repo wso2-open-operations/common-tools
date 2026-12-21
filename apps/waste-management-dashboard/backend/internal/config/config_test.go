@@ -95,3 +95,22 @@ func TestLoad_CustomValues(t *testing.T) {
 		t.Errorf("Sheets.Range = %q, want Sheet2!A1:G", cfg.Sheets.Range)
 	}
 }
+
+func TestLoad_FrontendOriginValidation(t *testing.T) {
+	good := []string{"https://a.example.com", "https://a.example.com:8443", "http://localhost:5173", "http://127.0.0.1:5173"}
+	bad := []string{"*", "https://a.example, https://b.example", "http://a.example.com", "https://a.example.com/path", "a.example.com", "https://a.example.com/"}
+	for _, o := range good {
+		setRequiredEnv(t)
+		t.Setenv("FRONTEND_ORIGIN", o)
+		if _, err := Load(); err != nil {
+			t.Errorf("%q rejected: %v", o, err)
+		}
+	}
+	for _, o := range bad {
+		setRequiredEnv(t)
+		t.Setenv("FRONTEND_ORIGIN", o)
+		if _, err := Load(); err == nil {
+			t.Errorf("%q accepted, want error", o)
+		}
+	}
+}

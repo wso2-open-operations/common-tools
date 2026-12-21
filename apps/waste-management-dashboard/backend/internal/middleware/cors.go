@@ -20,14 +20,20 @@ package middleware
 
 import "net/http"
 
-// CORS allows the configured frontend origin and handles preflight requests.
-func CORS(allowedOrigin string, next http.Handler) http.Handler {
+// CORS allows the configured frontend origin and answers preflight requests
+// for the listed paths only. An OPTIONS request for any other path, or one
+// that is not a CORS preflight, falls through to the next handler.
+func CORS(allowedOrigin string, preflightPaths []string, next http.Handler) http.Handler {
+	allowed := make(map[string]bool, len(preflightPaths))
+	for _, p := range preflightPaths {
+		allowed[p] = true
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
 		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, "+CorrelationIDHeader)
 		w.Header().Set("Access-Control-Expose-Headers", CorrelationIDHeader)
-		if r.Method == http.MethodOptions {
+		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" && allowed[r.URL.Path] {
 			w.Header().Set("Access-Control-Max-Age", "86400")
 			w.WriteHeader(http.StatusNoContent)
 			return

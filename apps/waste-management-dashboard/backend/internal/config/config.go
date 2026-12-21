@@ -22,6 +22,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 
@@ -61,6 +62,9 @@ func Load() (Config, error) {
 	if len(missing) > 0 {
 		return Config{}, fmt.Errorf("missing required configuration: %s", strings.Join(missing, ", "))
 	}
+	if err := validateOrigin(corsOrigin); err != nil {
+		return Config{}, fmt.Errorf("invalid FRONTEND_ORIGIN: %w", err)
+	}
 
 	return Config{
 		Port:              port,
@@ -73,4 +77,25 @@ func Load() (Config, error) {
 			RefreshToken:  refreshToken,
 		},
 	}, nil
+}
+
+// validateOrigin requires exactly one origin (scheme://host[:port], no path,
+// no wildcard, no list). https is required except for localhost development.
+func validateOrigin(origin string) error {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" || u.User != nil {
+		return fmt.Errorf("%q is not a single origin", origin)
+	}
+	if u.Path != "" || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(origin, " ,*") {
+		return fmt.Errorf("%q must be one origin: scheme://host[:port]", origin)
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		if h := u.Hostname(); h == "localhost" || h == "127.0.0.1" {
+			return nil
+		}
+	}
+	return fmt.Errorf("%q must use https (http is allowed only for localhost)", origin)
 }

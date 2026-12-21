@@ -19,6 +19,7 @@ package middleware
 import (
 	"context"
 	"net/http"
+	"regexp"
 
 	"github.com/google/uuid"
 )
@@ -26,15 +27,19 @@ import (
 // CorrelationIDHeader is the request/response header carrying the correlation ID.
 const CorrelationIDHeader = "X-Correlation-ID"
 
+// validCorrelationID limits inbound IDs to a short, log-safe pattern; anything
+// else (empty, oversized, odd characters) is replaced with a fresh UUID.
+var validCorrelationID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
 type correlationIDKey struct{}
 
 // CorrelationID assigns each request a correlation ID (reusing an inbound
-// X-Correlation-ID if present), echoes it in the response, and attaches it
+// X-Correlation-ID if it matches ^[A-Za-z0-9._-]{1,64}$), echoes it in the response, and attaches it
 // to the request context so Logger can include it.
 func CorrelationID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get(CorrelationIDHeader)
-		if id == "" {
+		if !validCorrelationID.MatchString(id) {
 			id = uuid.NewString()
 		}
 		w.Header().Set(CorrelationIDHeader, id)

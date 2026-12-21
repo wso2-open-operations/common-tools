@@ -56,16 +56,19 @@ func main() {
 	sheetsClient := sheets.NewClient(cfg.Sheets)
 	wasteHandler := handler.NewWasteHandler(sheetsClient)
 
-	// /api/waste is public and unauthenticated, and every hit now reads the
-	// Sheets API live (no cache absorbing repeated calls). The Sheets quota
-	// belongs to one OAuth account shared by every caller, so the limit is
-	// global (not per client) - 0.5 req/s is still far above the dashboard's
-	// own one-request-per-15-minutes, but keeps total load well under the
-	// quota no matter how many clients call in.
-	rateLimitedWaste := middleware.RateLimit(0.5, 5, http.HandlerFunc(wasteHandler.GetWaste))
+	// /api/waste is public and unauthenticated, and every hit reads the
+	// Sheets API live (no cache). Each client (by remote address) gets
+	// 0.2 req/s, burst 5 - far above the dashboard's own polling - so one
+	// noisy caller cannot deny the display, and its burst stays below the
+	// global burst so it cannot drain the shared bucket on its own. The
+	// global bucket (0.5 req/s, burst 10) admits at most about 39 reads in
+	// any minute, under the Sheets quota of 60 reads per minute per user
+	// for the shared OAuth account, however many clients call in.
+	rateLimitedWaste := middleware.RateLimit(0.2, 5, 0.5, 10, http.HandlerFunc(wasteHandler.GetWaste))
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", handler.Health)
+	mux.HandleFunc("GET /health/upstream", wasteHandler.UpstreamHealth)
 	mux.Handle("GET /api/waste", rateLimitedWaste)
 
 	ln, err := net.Listen("tcp", ":"+cfg.Port)
@@ -76,11 +79,13 @@ func main() {
 	slog.Info(serviceName+" backend started", "port", cfg.Port)
 
 	srv := &http.Server{
-		Handler: middleware.CORS(cfg.CORSAllowedOrigin,
-			middleware.CorrelationID(
-				middleware.Logger(mux),
+		// CORS is innermost so preflight requests are logged too.
+		Handler: middleware.CorrelationID(
+			middleware.Logger(
+				middleware.CORS(cfg.CORSAllowedOrigin, []string{"/api/waste"}, mux),
 			),
 		),
+		MaxHeaderBytes:    16 << 10,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
