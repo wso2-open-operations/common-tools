@@ -20,6 +20,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/wso2-open-operations/common-tools/apps/waste-management-dashboard/backend/internal/sheets"
@@ -35,6 +36,10 @@ type sheetsFetcher interface {
 // cadence, and each request reflects the sheet's current state.
 type WasteHandler struct {
 	sheets sheetsFetcher
+
+	mu          sync.Mutex
+	lastSuccess time.Time
+	lastFailed  bool
 }
 
 // NewWasteHandler creates a WasteHandler backed by the given Sheets client.
@@ -55,10 +60,50 @@ func (h *WasteHandler) GetWaste(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := h.sheets.FetchRows(ctx)
 	if err != nil {
+		h.record(false)
 		slog.ErrorContext(ctx, "failed to fetch waste data", "err", err)
 		writeError(w, http.StatusBadGateway, ErrMsgUpstream)
 		return
 	}
 
+	h.record(true)
 	writeJSONValue(w, http.StatusOK, wasteBody{Rows: rows, CachedAt: time.Now().UTC().Format(time.RFC3339)})
+}
+
+func (h *WasteHandler) record(ok bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.lastFailed = !ok
+	if ok {
+		h.lastSuccess = time.Now()
+	}
+}
+
+// upstreamBody is the JSON payload for GET /health/upstream.
+type upstreamBody struct {
+	Status      string `json:"status"`
+	LastSuccess string `json:"lastSuccess,omitempty"`
+}
+
+// UpstreamHealth handles GET /health/upstream, an outcome check for alerting.
+// It reports "down" (503) when the most recent Google Sheets read failed,
+// "up" after a success, and "unknown" (200) before any read has happened.
+// Unlike /health (process liveness) it reflects expired or revoked
+// credentials and other upstream failures. Use it for alerts, not restarts:
+// restarting the process does not fix a revoked token.
+func (h *WasteHandler) UpstreamHealth(w http.ResponseWriter, _ *http.Request) {
+	h.mu.Lock()
+	failed, last := h.lastFailed, h.lastSuccess
+	h.mu.Unlock()
+
+	body := upstreamBody{Status: "unknown"}
+	if !last.IsZero() {
+		body.LastSuccess = last.UTC().Format(time.RFC3339)
+		body.Status = "up"
+	}
+	code := http.StatusOK
+	if failed {
+		body.Status, code = "down", http.StatusServiceUnavailable
+	}
+	writeJSONValue(w, code, body)
 }
