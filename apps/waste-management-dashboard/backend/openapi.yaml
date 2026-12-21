@@ -8,34 +8,128 @@ paths:
   /health:
     get:
       summary: Liveness probe
+      description: Reports only that the backend process is running. It does not check Google Sheets; use /health/upstream for that.
       operationId: getHealth
       responses:
         "200":
           description: The backend process is up.
+          headers:
+            X-Correlation-ID:
+              $ref: "#/components/headers/CorrelationId"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthResponse"
 
+  /health/upstream:
+    get:
+      summary: Outcome of the most recent Google Sheets read
+      description: >
+        Reflects the last call to /api/waste, so it only changes when that
+        endpoint is called. Use it for alerting, not for restart decisions.
+        Status is "unknown" before the first read, "up" after a successful
+        read and "down" (503) after a failed one.
+      operationId: getUpstreamHealth
+      responses:
+        "200":
+          description: The last read succeeded, or no read has happened yet.
+          headers:
+            X-Correlation-ID:
+              $ref: "#/components/headers/CorrelationId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpstreamHealthResponse"
+        "503":
+          description: The last Google Sheets read failed.
+          headers:
+            X-Correlation-ID:
+              $ref: "#/components/headers/CorrelationId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpstreamHealthResponse"
+
   /api/waste:
     get:
       summary: Get daily food-waste rows
+      description: >
+        Reads the sheet live on every call. Rows with an invalid date are
+        dropped; numeric cells that are not finite numbers between 0 and
+        100000 are returned as 0 (kilograms) or null (plate counts).
+        Requests are rate limited per client address and globally.
       operationId: getWaste
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIdHeader"
       responses:
         "200":
           description: Waste rows read from the Google Sheet, sorted by date.
+          headers:
+            X-Correlation-ID:
+              $ref: "#/components/headers/CorrelationId"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/WasteResponse"
-        "502":
-          description: The Google Sheets fetch failed.
+        "429":
+          description: Rate limit exceeded for this client or for the service as a whole.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              schema:
+                type: integer
+                example: 1
+            X-Correlation-ID:
+              $ref: "#/components/headers/CorrelationId"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: The response could not be encoded.
+          headers:
+            X-Correlation-ID:
+              $ref: "#/components/headers/CorrelationId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          description: The Google Sheets fetch failed.
+          headers:
+            X-Correlation-ID:
+              $ref: "#/components/headers/CorrelationId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    options:
+      summary: CORS preflight
+      description: Answered for browser preflight requests (those carrying Access-Control-Request-Method) from the configured frontend origin.
+      operationId: preflightWaste
+      responses:
+        "204":
+          description: Preflight accepted.
 
 components:
+  parameters:
+    CorrelationIdHeader:
+      name: X-Correlation-ID
+      in: header
+      required: false
+      description: >
+        Optional caller-supplied ID, reused if it matches
+        ^[A-Za-z0-9._-]{1,64}$. Otherwise the backend generates a UUID.
+      schema:
+        type: string
+        pattern: "^[A-Za-z0-9._-]{1,64}$"
+
+  headers:
+    CorrelationId:
+      description: The correlation ID used for this request, also written to the access log.
+      schema:
+        type: string
+
   schemas:
     HealthResponse:
       type: object
@@ -44,8 +138,21 @@ components:
           type: string
           example: up
 
+    UpstreamHealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [up, down, unknown]
+        lastSuccess:
+          type: string
+          format: date-time
+          description: Time of the last successful sheet read. Omitted until one has happened.
+
     WasteRow:
       type: object
+      required: [date, breakfast, lunch, total, quarter, platesBreakfast, platesLunch]
       properties:
         date:
           type: string
@@ -53,16 +160,29 @@ components:
           example: "2026-01-01"
         breakfast:
           type: number
+          description: Breakfast waste in kilograms.
           example: 4.4
         lunch:
           type: number
+          description: Lunch waste in kilograms.
           example: 23.2
         total:
           type: number
+          description: Total waste in kilograms, as entered in the sheet.
           example: 27.6
         quarter:
           type: string
           example: Q1
+        platesBreakfast:
+          type: number
+          nullable: true
+          description: People served at breakfast; null when the cell is blank or invalid.
+          example: 25
+        platesLunch:
+          type: number
+          nullable: true
+          description: People served at lunch; null when the cell is blank or invalid.
+          example: 36
 
     WasteResponse:
       type: object
@@ -74,6 +194,7 @@ components:
         cachedAt:
           type: string
           format: date-time
+          description: Time the response was generated (the data itself is read live, not cached).
 
     ErrorResponse:
       type: object
