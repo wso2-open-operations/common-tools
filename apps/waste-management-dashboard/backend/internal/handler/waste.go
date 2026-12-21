@@ -60,7 +60,11 @@ func (h *WasteHandler) GetWaste(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := h.sheets.FetchRows(ctx)
 	if err != nil {
-		h.record(false)
+		// A caller that hung up cancels the Sheets read; that says nothing about
+		// Google, so it must not flip the upstream health signal.
+		if r.Context().Err() == nil {
+			h.record(false)
+		}
 		slog.ErrorContext(ctx, "failed to fetch waste data", "err", err)
 		writeError(w, http.StatusBadGateway, ErrMsgUpstream)
 		return

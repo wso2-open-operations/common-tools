@@ -122,3 +122,22 @@ func TestUpstreamHealth(t *testing.T) {
 		t.Errorf("after failure: %d %s", code, body)
 	}
 }
+
+func TestUpstreamHealth_IgnoresCallerCancellation(t *testing.T) {
+	f := &fakeSheetsFetcher{}
+	h := NewWasteHandler(f)
+	h.GetWaste(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/waste", nil))
+
+	// The caller hangs up mid-read: the fetch fails with a context error.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f.err = context.Canceled
+	req := httptest.NewRequest(http.MethodGet, "/api/waste", nil).WithContext(ctx)
+	h.GetWaste(httptest.NewRecorder(), req)
+
+	rec := httptest.NewRecorder()
+	h.UpstreamHealth(rec, httptest.NewRequest(http.MethodGet, "/health/upstream", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"up"`) {
+		t.Errorf("after caller cancellation: %d %s, want 200 up", rec.Code, rec.Body.String())
+	}
+}

@@ -95,3 +95,22 @@ func TestRateLimit_GlobalBackstopAcrossClients(t *testing.T) {
 		t.Errorf("client B: status = %d, want 429 (global quota spent)", recB.Code)
 	}
 }
+
+func TestRateLimit_OneClientCannotDrainGlobalBurst(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	// Client burst 5 is below global burst 10, as configured in main.go.
+	h := RateLimit(0.001, 5, 0.001, 10, next)
+	do := func(addr string) int {
+		req := httptest.NewRequest(http.MethodGet, "/api/waste", nil)
+		req.RemoteAddr = addr
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for range 50 {
+		do("203.0.113.1:1")
+	}
+	if c := do("203.0.113.2:1"); c != http.StatusOK {
+		t.Errorf("second client after a flood from the first: %d, want 200", c)
+	}
+}

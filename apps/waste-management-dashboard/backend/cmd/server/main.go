@@ -58,11 +58,13 @@ func main() {
 
 	// /api/waste is public and unauthenticated, and every hit reads the
 	// Sheets API live (no cache). Each client (by remote address) gets
-	// 0.2 req/s, burst 10 - far above the dashboard's own polling - so one
-	// noisy caller cannot deny the display. A global bucket of 1 req/s,
-	// burst 10 keeps total load under the Sheets quota of the shared OAuth
-	// account no matter how many clients call in.
-	rateLimitedWaste := middleware.RateLimit(0.2, 10, 1, 10, http.HandlerFunc(wasteHandler.GetWaste))
+	// 0.2 req/s, burst 5 - far above the dashboard's own polling - so one
+	// noisy caller cannot deny the display, and its burst stays below the
+	// global burst so it cannot drain the shared bucket on its own. The
+	// global bucket (0.5 req/s, burst 10) admits at most about 39 reads in
+	// any minute, under the Sheets quota of 60 reads per minute per user
+	// for the shared OAuth account, however many clients call in.
+	rateLimitedWaste := middleware.RateLimit(0.2, 5, 0.5, 10, http.HandlerFunc(wasteHandler.GetWaste))
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", handler.Health)

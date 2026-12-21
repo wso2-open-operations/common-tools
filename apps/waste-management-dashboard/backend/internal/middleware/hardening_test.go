@@ -59,3 +59,14 @@ func TestCORS_PreflightOnlyOnListedPaths(t *testing.T) {
 		t.Errorf("non-preflight OPTIONS = %d, want fallthrough", c)
 	}
 }
+
+func TestCORS_AllowsCorrelationIDHeader(t *testing.T) {
+	h := CORS("https://a.example.com", []string{"/api/waste"}, http.NotFoundHandler())
+	req := httptest.NewRequest(http.MethodOptions, "/api/waste", nil)
+	req.Header.Set("Access-Control-Request-Method", "GET")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if got := rec.Header().Get("Access-Control-Allow-Headers"); !strings.Contains(got, CorrelationIDHeader) {
+		t.Errorf("Allow-Headers = %q, want it to include %s", got, CorrelationIDHeader)
+	}
+}

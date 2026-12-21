@@ -31,7 +31,7 @@ func CORS(allowedOrigin string, preflightPaths []string, next http.Handler) http
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
 		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, "+CorrelationIDHeader)
 		w.Header().Set("Access-Control-Expose-Headers", CorrelationIDHeader)
 		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" && allowed[r.URL.Path] {
 			w.Header().Set("Access-Control-Max-Age", "86400")
